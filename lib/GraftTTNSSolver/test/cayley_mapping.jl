@@ -137,36 +137,36 @@ function _mounted_ttno_action_columns(mounted::CayleyAndersonBath, operator)
     return to_dense(operator)
 end
 
-function _test_cayley_topology_extension(mounted::CayleyAndersonBath)
-    source = mounted.mapping.mapped.topology
+function _test_cayley_direct_mount(mounted::CayleyAndersonBath)
+    mapped = mounted.mapping.mapped
+    source = mapped.topology
     target = mounted.topology
-    source_count = nnodes(source)
-    source_root = nodeid(source, source.root)
-    @test nodeid(target, target.root) == source_root
-    @test target.ids[1:source_count] == source.ids
-    for source_node in 1:source_count
-        source_children = Symbol[
-            nodeid(source, child)
-            for child in source.children[source_node]
-        ]
-        target_node = nodeindex(
-            target, nodeid(source, source_node),
-        )
-        target_children = Symbol[
-            nodeid(target, child)
-            for child in target.children[target_node]
-        ]
-        @test target_children[1:length(source_children)] == source_children
-        if source.parent[source_node] == 0
-            @test target.parent[target_node] == 0
-        else
-            @test nodeid(target, target.parent[target_node]) ==
-                  nodeid(source, source.parent[source_node])
-        end
+    layout = bath_layout(mapped)
+    impurity_sites = collect(layout_sites(layout))
+    parent_site(site) = nodeid(target, target.parent[nodeindex(target, site)])
+
+    # Exactly the physical sites: no auxiliary node joins impurity and bath.
+    @test Set(target.ids) == Set([impurity_sites; mapped.sites])
+    @test Set(propertynames(mounted.phys)) == Set(target.ids)
+    @test nodeid(target, target.root) == first(impurity_sites)
+    for index in 2:length(impurity_sites)
+        @test parent_site(impurity_sites[index]) == impurity_sites[index - 1]
     end
-    for impurity_site in layout_sites(bath_layout(mounted.mapping.mapped))
-        impurity_node = nodeindex(target, impurity_site)
-        @test nodeid(target, target.parent[impurity_node]) == source_root
+    owners = Dict(
+        root.site => physical_site(
+            layout, root isa ScalarCayleyRoot ? root.flavor : first(root.flavors))
+        for root in mapped.roots
+    )
+    for site in mapped.sites
+        node = nodeindex(source, site)
+        parent = source.parent[node]
+        is_forest_root = parent == 0 || nodeid(source, parent) === :cayley_hub
+        expected = is_forest_root ? get(owners, site, first(impurity_sites)) :
+                   nodeid(source, parent)
+        @test parent_site(site) == expected
+        @test [nodeid(target, child) for child in
+               target.children[nodeindex(target, site)]] ==
+              [nodeid(source, child) for child in source.children[node]]
     end
     return nothing
 end
@@ -467,7 +467,7 @@ end
     @test result.mapped.topology == source_topology
     @test mounted isa CayleyAndersonBath
     @test mounted.mapping === result
-    _test_cayley_topology_extension(mounted)
+    _test_cayley_direct_mount(mounted)
     @test all(site -> hasproperty(mounted.phys, site),
               (:impurity, result.mapped.sites...))
     @test mounted.diagnostics.mapping_kind === :scalar
@@ -492,7 +492,7 @@ end
     action_source_topology = deepcopy(action_result.mapped.topology)
     action_mounted = mount_bath(action_result; sector=ParticleNumberSector())
     @test action_result.mapped.topology == action_source_topology
-    _test_cayley_topology_extension(action_mounted)
+    _test_cayley_direct_mount(action_mounted)
     action_lowered = lower_hamiltonian(
         action_mounted, DensityDensityInteraction(zeros(1, 1), action_bath.layout),
         action_operators; compression_atol=1e-12,
@@ -523,10 +523,7 @@ end
     split_source_topology = deepcopy(action_split.mapped.topology)
     action_split_mounted = mount_bath(action_split; sector=ParticleNumberSector())
     @test action_split.mapped.topology == split_source_topology
-    _test_cayley_topology_extension(action_split_mounted)
-    @test nodeid(action_split_mounted.topology,
-                             action_split_mounted.topology.root) === :cayley_hub
-    @test !hasproperty(action_split_mounted.phys, :cayley_hub)
+    _test_cayley_direct_mount(action_split_mounted)
     action_split_lowered = lower_hamiltonian(
         action_split_mounted,
         DensityDensityInteraction(zeros(1, 1), action_bath.layout),
@@ -558,10 +555,7 @@ end
     dark_source_topology = deepcopy(dark.mapped.topology)
     dark_mounted = mount_bath(dark; sector=ParticleNumberSector())
     @test dark.mapped.topology == dark_source_topology
-    _test_cayley_topology_extension(dark_mounted)
-    @test nodeid(dark_mounted.topology,
-                             dark_mounted.topology.root) === :cayley_hub
-    @test !hasproperty(dark_mounted.phys, :cayley_hub)
+    _test_cayley_direct_mount(dark_mounted)
 
     # A physical edge below the user audit tolerance remains in the topology;
     # only machine-scale roundoff is classified as a dark component.
@@ -596,6 +590,8 @@ end
         ]; branching=2,
     )
     diagonal_result = map_bath(diagonal_kernel, diagonal_bath)
+    diagonal_mounted = mount_bath(diagonal_result; sector=ParticleNumberSector())
+    _test_cayley_direct_mount(diagonal_mounted)
     @test diagonal_result.mapped isa ScalarCayleyBath
     @test norm(diagonal_result.transform[[1, 3], 3:4]) < 1e-12
     @test norm(diagonal_result.transform[[2, 4], 1:2]) < 1e-12
@@ -623,7 +619,7 @@ end
     shared_result = map_bath(shared_kernel, shared_bath)
     @test shared_result.report.virtual_hub
     shared_mounted = mount_bath(shared_result; sector=ParticleNumberSector())
-    _test_cayley_topology_extension(shared_mounted)
+    _test_cayley_direct_mount(shared_mounted)
     @test length(site_modes(shared_layout, :cluster)) == 2
     @test dim(getproperty(shared_mounted.phys, :cluster)) == 4
     shared_operators = ImpurityOperators(
@@ -754,7 +750,7 @@ end
     @test mounted.mapping === result
     @test mounted.diagnostics.mapping_kind === :block
     @test any(>(1), result.mapped.site_dimensions)
-    _test_cayley_topology_extension(mounted)
+    _test_cayley_direct_mount(mounted)
     @test_throws ArgumentError mount_bath(
         result; sector=FermionParitySector(),
     )
@@ -792,7 +788,7 @@ end
     @test any(==(2), action_result.mapped.site_dimensions)
     @test !isempty(action_result.mapped.edges)
     action_mounted = mount_bath(action_result; sector=ParticleNumberSector())
-    _test_cayley_topology_extension(action_mounted)
+    _test_cayley_direct_mount(action_mounted)
     action_operators = ImpurityOperators(
         action_bath.layout; sector=ParticleNumberSector(),
     )
@@ -827,10 +823,7 @@ end
     @test split.report.virtual_hub
     @test split.report.root_coupling_residual < 1e-10
     split_mounted = mount_bath(split; sector=ParticleNumberSector())
-    _test_cayley_topology_extension(split_mounted)
-    @test nodeid(split_mounted.topology,
-                             split_mounted.topology.root) === :cayley_hub
-    @test !hasproperty(split_mounted.phys, :cayley_hub)
+    _test_cayley_direct_mount(split_mounted)
 
     rank_one = _block_cayley_fixture(
         energies=[-0.9, 0.2, 0.8],

@@ -43,6 +43,19 @@ function _cayley_mode_labels(sites::AbstractVector{<:Symbol},
     return labels
 end
 
+_cayley_root_flavor(root::ScalarCayleyRoot) = root.flavor
+_cayley_root_flavor(root::BlockCayleyRoot) = first(root.flavors)
+
+"""
+Mounted tree in which the impurity carries the bath directly.
+
+The impurity sites form a chain in layout order, rooted at the first one. Each
+bath tree hangs below an impurity site it couples to: the site of the first
+flavor of its root. The virtual hub that joins a mapped forest into one
+topology is dropped, so hybridization and impurity-impurity terms act across a
+single edge. Dark components couple to nothing and are parked on the first
+impurity site.
+"""
 function _cayley_mount_topology(mapping::CayleyMappingResult)
     mapped = mapping.mapped
     source = mapped.topology
@@ -52,12 +65,23 @@ function _cayley_mount_topology(mapping::CayleyMappingResult)
         "Cayley mapped bath-site labels may not reuse impurity physical sites",
     ))
 
-    root = nodeid(source, source.root)
-    edges = _topology_edges(source)
-    for impurity_site in impurity_sites
-        push!(edges, root => impurity_site)
+    owner = Dict(root.site => physical_site(layout, _cayley_root_flavor(root))
+                 for root in mapped.roots)
+    source_edges = _topology_edges(source)
+    source_root = nodeid(source, source.root)
+    forest_roots = source_root === :cayley_hub ?
+        Symbol[last(edge) for edge in source_edges if first(edge) === :cayley_hub] :
+        Symbol[source_root]
+
+    edges = Pair{Symbol,Symbol}[
+        impurity_sites[index] => impurity_sites[index + 1]
+        for index in 1:(length(impurity_sites) - 1)
+    ]
+    for bath_root in forest_roots
+        push!(edges, get(owner, bath_root, first(impurity_sites)) => bath_root)
     end
-    return TreeTopology(root, edges)
+    append!(edges, (edge for edge in source_edges if first(edge) !== :cayley_hub))
+    return TreeTopology(first(impurity_sites), edges)
 end
 
 function _cayley_mounted_site_operators(mapping::CayleyMappingResult,
@@ -269,9 +293,9 @@ end
                diagnostics=(;)) -> CayleyAndersonBath
 
 Materialize a transformed one-particle Hamiltonian on scalar or block local
-Fock carriers and an exact extension of its declared mapping topology. The
-mapped root, virtual hubs, forest components, child order, and every mapped
-edge are retained; impurity physical sites are appended beneath that root.
+Fock carriers. The impurity sites form a chain rooted at the first layout site,
+and every mapped bath tree hangs below an impurity site it couples to, with its
+edges and child order retained. The virtual hub of a mapped forest is not mounted.
 The canonical star data is retained inside `mapping`; this method never rotates
 back to it or deletes mapped off-diagonal hoppings/couplings.
 """
