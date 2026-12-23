@@ -512,15 +512,14 @@ end
     )
     @test half_target_workspace.mounted === nothing
     @test half_target_workspace.problem_identity === nothing
-    real = RealTimeRequest(
-        [0.0, 0.05];
-        evolver=GlobalKrylov(krylovdim=4, maxiter=10,
-                             fit_nsweeps=1, fit_tol=1e-10),
-    )
+    krylov = (; krylovdim=4, zip_maxdim=8,
+              basis_trunc=TruncationScheme(maxdim=4),
+              output_trunc=TruncationScheme(maxdim=4),
+              gram_rtol=1e-12, step_rtol=nothing, memory_cap_bytes=64 * 1024^2)
+    real = RealTimeRequest([0.0, 0.05]; evolver=AdaptiveGlobalKrylov(; krylov...))
     contour = ComplexTimeRequest(
         ComplexTimeSegment(-0.05im, 1; label=:real_axis);
-        evolver=GlobalKrylov(krylovdim=4, maxiter=10,
-                             fit_nsweeps=1, fit_tol=1e-10),
+        evolver=AdaptiveGlobalKrylov(; krylov...),
     )
     request = TTNSSolveRequest(
         target;
